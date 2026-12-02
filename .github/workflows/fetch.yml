@@ -41,6 +41,8 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p work
+          SAFE_DATE="$(echo "${{ inputs.date }}" | tr '/' '-')"
+          echo "ARTIFACT_NAME=epaper-ed${{ inputs.edition }}-$SAFE_DATE" >> "$GITHUB_ENV"
           echo "RUNNER_START_UTC $(date -u +%FT%TZ)"
           python3 fetch_epaper.py "${{ inputs.date }}" --edition "${{ inputs.edition }}" --out work/raw.epub --work work 2>&1 | tee work/fetch.log
           echo "BUILDER_EXIT ${PIPESTATUS[0]}"
@@ -49,7 +51,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: epaper-${{ inputs.edition }}-${{ inputs.date }}
+          name: ${{ env.ARTIFACT_NAME }}
           path: work/
           if-no-files-found: error
           retention-days: 2
