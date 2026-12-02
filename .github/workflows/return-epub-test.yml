@@ -1,0 +1,131 @@
+# Return-leg test: assemble on the runner, return ONLY the final EPUB.
+#
+# Purpose (team-02 round-trip fix): the 172 MB tarball return took ~7.4 min
+# through the VM egress proxy (FS-10, run 46869042967) and dominates the
+# runner route. This workflow runs the SAME full build as fetch.yml
+# (fetch_epaper.py -> work/raw.epub, ~44.5 MB) and returns it three ways
+# in ONE run so the VM can time each return path against the same bytes:
+#   (a) release asset: the EPUB file alone (~44.5 MB, no tarball, no images)
+#   (b) artifact: epub-only artifact (single zip of the EPUB alone)
+#   (c) split artifacts: the EPUB split into 4 x ~12 MB parts, 4 artifacts,
+#       for a parallel-download test on the VM side.
+# Trigger: workflow_dispatch ONLY. No schedule cron. No secrets in logs.
+# WARNING: public repo, release asset is world-visible by design (test data).
+name: Return test - EPUB only
+
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Edition date DD/MM/YYYY (Dhaka)'
+        required: true
+        default: '02/12/2026'
+      edition:
+        description: 'Edition id (1=Dhaka)'
+        required: false
+        default: '1'
+      tag_suffix:
+        description: 'Tag suffix (change per re-run so the release tag stays unique)'
+        required: true
+        default: 't2'
+
+permissions:
+  contents: write
+
+jobs:
+  return-epub-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PA_UEMAIL: ${{ secrets.PA_UEMAIL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the builder dependency
+        run: pip install pillow
+      - name: Build edition on runner (timed)
+        run: |
+          set -o pipefail
+          mkdir -p work
+          echo "BUILD_START_UTC $(date -u +%FT%TZ)"
+          START=$(date +%s)
+          python3 fetch_epaper.py "${{ inputs.date }}" --edition "${{ inputs.edition }}" --out work/raw.epub --work work 2>&1 | tee work/fetch.log
+          echo "BUILDER_EXIT ${PIPESTATUS[0]}"
+          END=$(date +%s)
+          echo "BUILD_WALL_S $((END-START))"
+          echo "BUILD_END_UTC $(date -u +%FT%TZ)"
+      - name: Verify EPUB and split into parts
+        run: |
+          set -e
+          ls -l work/raw.epub
+          EPUB_BYTES=$(stat -c%s work/raw.epub)
+          EPUB_MD5=$(md5sum work/raw.epub | cut -d' ' -f1)
+          echo "EPUB_BYTES $EPUB_BYTES"
+          echo "EPUB_MD5 $EPUB_MD5"
+          python3 -c "import zipfile; z=zipfile.ZipFile('work/raw.epub'); print('ZIP_TEST', z.testzip()); print('ZIP_NAMES', len(z.namelist()))"
+          cp work/raw.epub dhaka-2026-12-02.epub
+          md5sum dhaka-2026-12-02.epub > md5-epub.txt
+          mkdir -p parts
+          split -b 12m -d work/raw.epub parts/epub-part-
+          ls -l parts
+          md5sum parts/* > md5-parts.txt
+          {
+            echo "date=${{ inputs.date }} edition=${{ inputs.edition }} tag_suffix=${{ inputs.tag_suffix }} run=${{ github.run_number }}"
+            echo "epub_bytes=$EPUB_BYTES"
+            echo "epub_md5=$EPUB_MD5"
+            echo "parts=$(ls parts | tr '\n' ' ')"
+          } | tee summary-epub.txt
+      - name: Publish EPUB as release asset
+        uses: softprops/action-gh-release@v3.0.4
+        with:
+          tag_name: return-epub-2026-12-02-${{ inputs.tag_suffix }}-r${{ github.run_number }}
+          name: Return test EPUB only 2026-12-02 ${{ inputs.tag_suffix }} (run ${{ github.run_number }})
+          body: |
+            EPUB-only return test: full build on the runner, final EPUB alone
+            as the release asset (no tarball, no raw images).
+            See summary-epub.txt for bytes + md5.
+            WARNING: public repo - this asset is world-visible by design (test data).
+          files: |
+            dhaka-2026-12-02.epub
+            summary-epub.txt
+            md5-epub.txt
+            md5-parts.txt
+          fail_on_unmatched_files: true
+          generate_release_notes: false
+      - name: Upload EPUB-only artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: epub-only-2026-12-02-${{ inputs.tag_suffix }}
+          path: dhaka-2026-12-02.epub
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload split part 00
+        uses: actions/upload-artifact@v4
+        with:
+          name: epub-p00-2026-12-02-${{ inputs.tag_suffix }}
+          path: parts/epub-part-00
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload split part 01
+        uses: actions/upload-artifact@v4
+        with:
+          name: epub-p01-2026-12-02-${{ inputs.tag_suffix }}
+          path: parts/epub-part-01
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload split part 02
+        uses: actions/upload-artifact@v4
+        with:
+          name: epub-p02-2026-12-02-${{ inputs.tag_suffix }}
+          path: parts/epub-part-02
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload split part 03
+        uses: actions/upload-artifact@v4
+        with:
+          name: epub-p03-2026-12-02-${{ inputs.tag_suffix }}
+          path: parts/epub-part-03
+          if-no-files-found: error
+          retention-days: 1
