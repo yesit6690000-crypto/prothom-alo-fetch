@@ -1,0 +1,160 @@
+# Fetch-speed test: aria2c -j16 on the real 158-URL set, on a GitHub runner.
+#
+# Purpose (FS-10 adopt leg): prove a free GitHub Actions runner can fetch the
+# exact Prothom Alo D-phase URL set (158 URLs, Dhaka 2 Dec 2026) byte-identically
+# to the VM aria2c set, and return the files via a Release asset.
+#
+# Return path is Release assets ONLY (softprops/action-gh-release v3.0.4).
+# NEVER artifacts (500 MB free quota) and NEVER git push for fetched files.
+# No secrets are used or written anywhere in this workflow.
+#
+# Trigger: workflow_dispatch ONLY (manual). This dispatch IS the 06:05-fallback
+# trigger path: a human (or a cron on the VM side) fires it by API when the VM
+# fetch is down. No `schedule` cron lives in this file on purpose — cron runs
+# use the default-branch copy and can delay/skip under load, so cron must not
+# be the only trigger for the morning deadline.
+#
+# Verification inside the run (fails the job on mismatch):
+#   * 158/158 files, each passing the builder's JPEG-EOI / PNG-IEND check
+#   * total bytes == 173839565 (VM aria2c-run1/run2)
+#   * `md5sum * | md5sum` over the 158 files == 17b9243d8e91dbe6d5563dca160c6ad7
+#     (same recipe as the VM reference: md5sum lines incl. filenames, glob order)
+#
+# WARNING: this repo is PUBLIC, so the release asset is world-visible.
+# Fetched newspaper content in a public release is public by design here
+# (test data, one dated edition). Do not point this workflow at anything
+# private, and never put secrets in releases or logs.
+name: Fetch test — aria2c 158 URLs
+
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Edition date YYYY-MM-DD (label only; URL set is fixed to 2 Dec 2026)'
+        required: true
+        default: '2026-12-02'
+      tag_suffix:
+        description: 'Tag suffix (change per re-run so the release tag stays unique)'
+        required: true
+        default: 't1'
+
+permissions:
+  contents: write
+
+jobs:
+  fetch-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      UA: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+      EXPECTED_FILES: "158"
+      EXPECTED_BYTES: "173839565"
+      EXPECTED_MD5: "17b9243d8e91dbe6d5563dca160c6ad7"
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install aria2
+        run: |
+          command -v aria2c && aria2c --version | head -1 || (sudo apt-get update -qq && sudo apt-get install -y -qq aria2)
+          aria2c --version | head -1
+
+      - name: Build aria2 input file (VM naming: md5(url)[:16] + ext)
+        run: |
+          mkdir -p out
+          python3 - urls_dhaka_d.txt out/_aria2_input.txt <<'EOF'
+          import hashlib, sys
+          def fname(u):
+              h = hashlib.md5(u.encode()).hexdigest()[:16]
+              ext = ".jpg"
+              low = u.lower().split("?")[0]
+              for e in (".jpg", ".jpeg", ".png", ".webp", ".gif"):
+                  if low.endswith(e):
+                      ext = e; break
+              return h + ext
+          with open(sys.argv[2], "w") as f:
+              for line in open(sys.argv[1]):
+                  u = line.strip()
+                  if u:
+                      f.write(f"{u}\n  out={fname(u)}\n")
+          print("input lines:", sum(1 for _ in open(sys.argv[1]) if _.strip()))
+          EOF
+
+      - name: Fetch (timed, same flags as the VM builder)
+        run: |
+          echo "FETCH_START_UTC $(date -u +%FT%TZ)"
+          START=$(date +%s)
+          aria2c -i out/_aria2_input.txt -d out -j 16 -x 1 -s 1 \
+            --max-tries=3 --retry-wait=2 --timeout=120 --connect-timeout=60 \
+            --user-agent="$UA" --allow-overwrite=true --auto-file-renaming=false \
+            --file-allocation=none --console-log-level=warn --summary-interval=0 \
+            --download-result=hide
+          echo "ARIA2_RC $?"
+          END=$(date +%s)
+          echo "FETCH_WALL_S $((END-START))"
+          echo "FETCH_END_UTC $(date -u +%FT%TZ)"
+          rm -f out/_aria2_input.txt
+
+      - name: Verify vs VM reference (fails the job on mismatch)
+        run: |
+          set -e
+          cd out
+          rm -f *.aria2
+          NFILES=$(ls -1 | wc -l)
+          NBYTES=$(find . -type f -printf '%s\n' | awk '{s+=$1} END {print s+0}')
+          echo "FILES $NFILES (expected $EXPECTED_FILES)"
+          echo "BYTES $NBYTES (expected $EXPECTED_BYTES)"
+          MD5=$(md5sum * | md5sum | cut -d' ' -f1)
+          echo "MD5_OF_MD5S $MD5 (expected $EXPECTED_MD5)"
+          md5sum * > ../md5sum.txt
+          python3 - . <<'EOF'
+          import pathlib, sys
+          ok = total = 0; nbytes = 0
+          for p in sorted(pathlib.Path('.').glob('*')):
+              if p.suffix not in ('.jpg', '.jpeg', '.png', '.webp', '.gif'):
+                  continue
+              total += 1
+              d = p.read_bytes()
+              if d[:2] == b'\xff\xd8':
+                  good = d[-2:] == b'\xff\xd9'
+              elif d[:8] == b'\x89PNG\r\n\x1a\n':
+                  good = d[-8:] == b'IEND\xaeB\x60\x82'
+              else:
+                  good = len(d) > 0
+              if good:
+                  ok += 1; nbytes += len(d)
+          print(f"COMPLETE {ok}/{total} bytes_ok={nbytes}")
+          open('../complete.txt','w').write(f"{ok}/{total} {nbytes}\n")
+          sys.exit(0 if ok == total and total == 158 else 1)
+          EOF
+          cd ..
+          {
+            echo "date=${{ inputs.date }} tag_suffix=${{ inputs.tag_suffix }} run=${{ github.run_number }}"
+            echo "files=$NFILES expected_files=$EXPECTED_FILES"
+            echo "bytes=$NBYTES expected_bytes=$EXPECTED_BYTES"
+            echo "md5_of_md5s=$MD5 expected_md5=$EXPECTED_MD5"
+            echo "complete=$(cat complete.txt)"
+            if [ "$NFILES" = "$EXPECTED_FILES" ] && [ "$NBYTES" = "$EXPECTED_BYTES" ] && [ "$MD5" = "$EXPECTED_MD5" ]; then echo "VERDICT=MATCH"; else echo "VERDICT=MISMATCH"; fi
+          } | tee summary.txt
+          [ "$NFILES" = "$EXPECTED_FILES" ] && [ "$NBYTES" = "$EXPECTED_BYTES" ] && [ "$MD5" = "$EXPECTED_MD5" ]
+
+      - name: Pack files for the release asset
+        run: |
+          tar -czf fetch-158.tar.gz -C out .
+          ls -l fetch-158.tar.gz summary.txt md5sum.txt
+          du -sb out
+
+      - name: Publish release asset (NOT artifacts, NOT git push)
+        uses: softprops/action-gh-release@v3.0.4
+        with:
+          tag_name: fetch-test-${{ inputs.date }}-${{ inputs.tag_suffix }}-r${{ github.run_number }}
+          name: Fetch test ${{ inputs.date }} ${{ inputs.tag_suffix }} (run ${{ github.run_number }})
+          body: |
+            aria2c -j16 fetch test on the real 158-URL set (Dhaka 2 Dec 2026).
+            See summary.txt for file/byte/md5 verification vs the VM reference.
+            WARNING: public repo — this asset is world-visible by design (test data).
+          files: |
+            fetch-158.tar.gz
+            summary.txt
+            md5sum.txt
+          fail_on_unmatched_files: true
+          generate_release_notes: false
