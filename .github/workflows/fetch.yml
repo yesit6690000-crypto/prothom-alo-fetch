@@ -1,0 +1,51 @@
+# Prothom Alo e-paper fetch — on a GitHub Actions runner (fresh IP, no egress proxy)
+#
+# Why: the VM's egress proxy is the fetch bottleneck (TLS handshake failures,
+# 30 s timeouts, degraded windows). This workflow runs the SAME fetch the VM
+# builder does (fetch_epaper.py — a copy of build_epaper_api.py with the
+# account token read from the PA_UEMAIL repo secret instead of hardcoded)
+# on a GitHub-hosted runner and uploads the work dir as an artifact.
+# The VM then downloads the artifact and builds the EPUB from it.
+#
+# Triggers: workflow_dispatch ONLY for now (measurement runs).
+# The daily schedule (cron '5 0 * * *' = 06:05 Dhaka) is added only after
+# the user approves the runner as the production fetch path.
+name: Prothom Alo e-paper fetch
+
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Edition date DD/MM/YYYY (Dhaka)'
+        required: true
+        default: '02/12/2026'
+      edition:
+        description: 'Edition id (1=Dhaka, 3=Chattogram, 2=Sylhet, 22=Rajshahi)'
+        required: false
+        default: '1'
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PA_UEMAIL: ${{ secrets.PA_UEMAIL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch edition (timed)
+        run: |
+          echo "RUNNER_START_UTC $(date -u +%FT%TZ)"
+          python3 fetch_epaper.py "${{ inputs.date }}" --edition "${{ inputs.edition }}" --out work/raw.epub --work work 2>&1 | tee work/fetch.log
+          echo "BUILDER_EXIT ${PIPESTATUS[0]}"
+          echo "RUNNER_END_UTC $(date -u +%FT%TZ)"
+      - name: Upload work dir (always, even on fetch failure)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: epaper-${{ inputs.edition }}-${{ inputs.date }}
+          path: work/
+          if-no-files-found: error
+          retention-days: 2
