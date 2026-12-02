@@ -35,8 +35,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install the builder's only non-stdlib dependency
+        run: pip install pillow
       - name: Fetch edition (timed)
         run: |
+          set -o pipefail
+          mkdir -p work
           echo "RUNNER_START_UTC $(date -u +%FT%TZ)"
           python3 fetch_epaper.py "${{ inputs.date }}" --edition "${{ inputs.edition }}" --out work/raw.epub --work work 2>&1 | tee work/fetch.log
           echo "BUILDER_EXIT ${PIPESTATUS[0]}"
