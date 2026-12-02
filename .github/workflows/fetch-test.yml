@@ -58,7 +58,7 @@ jobs:
           command -v aria2c && aria2c --version | head -1 || (sudo apt-get update -qq && sudo apt-get install -y -qq aria2)
           aria2c --version | head -1
 
-      - name: Build aria2 input file (VM naming: md5(url)[:16] + ext)
+      - name: "Build aria2 input file (VM naming: md5(url)[:16] + ext)"
         run: |
           mkdir -p out
           python3 - urls_dhaka_d.txt out/_aria2_input.txt <<'EOF'
