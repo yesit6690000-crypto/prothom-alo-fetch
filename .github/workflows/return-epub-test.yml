@@ -3,15 +3,17 @@
 # Purpose (team-02 round-trip fix): the 172 MB tarball return took ~7.4 min
 # through the VM egress proxy (FS-10, run 46869042967) and dominates the
 # runner route. This workflow runs the SAME full build as fetch.yml
-# (fetch_epaper.py -> work/raw.epub, ~44.5 MB) and returns it three ways
-# in ONE run so the VM can time each return path against the same bytes:
-#   (a) release asset: the EPUB file alone (~44.5 MB, no tarball, no images)
-#   (b) artifact: epub-only artifact (single zip of the EPUB alone)
-#   (c) split artifacts: the EPUB split into 4 x ~12 MB parts, 4 artifacts,
-#       for a parallel-download test on the VM side.
+# (fetch_epaper.py -> work/raw.epub, ~44.5 MB) and returns it as a release
+# asset. The three-way return test (a/b/c) is over — (b) epub-only and (c)
+# split parts now live in the release, not as artifacts.
 # Trigger: workflow_dispatch ONLY. No schedule cron. No secrets in logs.
+# No artifacts except tiny failure logs.
 # WARNING: public repo, release asset is world-visible by design (test data).
 name: Return test - EPUB only
+
+concurrency:
+  group: return-epub-${{ inputs.edition }}-${{ inputs.date }}
+  cancel-in-progress: false
 
 on:
   workflow_dispatch:
@@ -35,27 +37,31 @@ permissions:
 jobs:
   return-epub-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     env:
       PA_UEMAIL: ${{ secrets.PA_UEMAIL }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+          cache: pip
       - name: Install the builder dependency
-        run: pip install pillow
+        run: pip install 'pillow==13.0.0'
       - name: Build edition on runner (timed)
+        timeout-minutes: 10
         run: |
           set -o pipefail
           mkdir -p work
           echo "BUILD_START_UTC $(date -u +%FT%TZ)"
           START=$(date +%s)
           python3 fetch_epaper.py "${{ inputs.date }}" --edition "${{ inputs.edition }}" --out work/raw.epub --work work 2>&1 | tee work/fetch.log
-          echo "BUILDER_EXIT ${PIPESTATUS[0]}"
+          BUILDER_EXIT=${PIPESTATUS[0]}
+          echo "BUILDER_EXIT $BUILDER_EXIT"
           END=$(date +%s)
           echo "BUILD_WALL_S $((END-START))"
           echo "BUILD_END_UTC $(date -u +%FT%TZ)"
+          test "$BUILDER_EXIT" -eq 0
       - name: Verify EPUB and split into parts
         run: |
           set -e
@@ -92,40 +98,20 @@ jobs:
             summary-epub.txt
             md5-epub.txt
             md5-parts.txt
+            parts/epub-part-00
+            parts/epub-part-01
+            parts/epub-part-02
+            parts/epub-part-03
           fail_on_unmatched_files: true
           generate_release_notes: false
-      - name: Upload EPUB-only artifact
-        uses: actions/upload-artifact@v4
+      - name: Upload logs on failure (tiny, 1 day)
+        if: failure()
+        uses: actions/upload-artifact@v6
         with:
-          name: epub-only-2026-12-02-${{ inputs.tag_suffix }}
-          path: dhaka-2026-12-02.epub
-          if-no-files-found: error
+          name: logs-return-epub-r${{ github.run_number }}
+          path: |
+            work/fetch.log
+            work/report.json
+          if-no-files-found: warn
           retention-days: 1
-      - name: Upload split part 00
-        uses: actions/upload-artifact@v4
-        with:
-          name: epub-p00-2026-12-02-${{ inputs.tag_suffix }}
-          path: parts/epub-part-00
-          if-no-files-found: error
-          retention-days: 1
-      - name: Upload split part 01
-        uses: actions/upload-artifact@v4
-        with:
-          name: epub-p01-2026-12-02-${{ inputs.tag_suffix }}
-          path: parts/epub-part-01
-          if-no-files-found: error
-          retention-days: 1
-      - name: Upload split part 02
-        uses: actions/upload-artifact@v4
-        with:
-          name: epub-p02-2026-12-02-${{ inputs.tag_suffix }}
-          path: parts/epub-part-02
-          if-no-files-found: error
-          retention-days: 1
-      - name: Upload split part 03
-        uses: actions/upload-artifact@v4
-        with:
-          name: epub-p03-2026-12-02-${{ inputs.tag_suffix }}
-          path: parts/epub-part-03
-          if-no-files-found: error
-          retention-days: 1
+          compression-level: 0
