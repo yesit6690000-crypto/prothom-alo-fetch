@@ -150,7 +150,8 @@ jobs:
           cp rehearsal/report.json "$W/report.json"
           echo "FIXTURE raw.epub (must be a8aa80802783a08d90ac0e4b7ec4cd28):"; md5sum "$W/raw.epub"
           test "$(md5sum "$W/raw.epub" | cut -d' ' -f1)" = "a8aa80802783a08d90ac0e4b7ec4cd28"
-          tar -xzf rehearsal/notes.tar.gz -C "$W/"
+          mkdir -p "$W/notes"
+          tar -xzf rehearsal/notes.tar.gz -C "$W/notes/"
           ls -la "$W/" "$W/notes/" | head -40
           du -sh "$W"
       - name: Merge chain (timed per step)
