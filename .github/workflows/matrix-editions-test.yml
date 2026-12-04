@@ -4,9 +4,12 @@
 # runner shape against 4 separate workflow_dispatch calls. One dispatch
 # fans out to 4 parallel jobs (Dhaka 1, Sylhet 2, Chattogram 3,
 # Rajshahi 22), each builds its edition on the runner with fetch_epaper.py
-# and returns ONLY the final EPUB as 4 split artifacts (~12 MB parts)
-# plus one epub-only artifact — the return shape team-02 measured at 39 s
-# for a single edition. No release step (artifacts only, faster).
+# and returns ONLY the final EPUB as 4 split artifacts plus one
+# epub-only artifact — the return shape team-02 measured at 39 s for a
+# single edition. No release step (artifacts only, faster).
+# Split fix (team-19, 4 Dec): `split -n 4` (exactly 4 chunks whatever the
+# size) — `split -b 12m` silently drops the tail on editions >48 MB
+# (4 Dec Dhaka raw.epub ~55 MB = 5 parts; part 04 was never uploaded).
 # Trigger: workflow_dispatch ONLY. No schedule cron. No secrets in logs.
 # Retention 1 day; public repo, test data world-visible by design.
 name: Matrix test - all editions split return
@@ -67,7 +70,7 @@ jobs:
           python3 -c "import zipfile; z=zipfile.ZipFile('work/raw.epub'); print('ZIP_TEST', z.testzip()); print('ZIP_NAMES', len(z.namelist()))"
           cp work/raw.epub "ed${ED}.epub"
           mkdir -p parts
-          split -b 12m -d work/raw.epub parts/epub-part-
+          split -n 4 -d work/raw.epub parts/epub-part-
           ls -l parts
           {
             echo "date=${{ inputs.date }} edition=$ED tag_suffix=${{ inputs.tag_suffix }} run=${{ github.run_number }}"
