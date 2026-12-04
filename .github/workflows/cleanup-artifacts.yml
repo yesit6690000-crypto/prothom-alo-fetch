@@ -21,7 +21,7 @@ jobs:
           set -euo pipefail
           CUTOFF=$(date -u -d '1 day ago' +%Y-%m-%dT%H:%M:%SZ)
           gh api "repos/$REPO/actions/artifacts?per_page=100" --paginate \
-            --jq --arg cutoff "$CUTOFF" '.artifacts[] | select(.created_at < $cutoff) | .id' \
+            | jq -r --arg cutoff "$CUTOFF" '.artifacts[] | select(.created_at < $cutoff) | .id' \
             | while read -r ID; do
               echo "deleting artifact $ID"
               gh api -X DELETE "repos/$REPO/actions/artifacts/$ID"
