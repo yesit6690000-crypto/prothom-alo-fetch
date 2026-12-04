@@ -68,7 +68,7 @@ jobs:
           cp work/raw.epub dhaka-2026-12-02.epub
           md5sum dhaka-2026-12-02.epub > md5-epub.txt
           mkdir -p parts
-          split -b 12m -d work/raw.epub parts/epub-part-
+          split -n 4 -d work/raw.epub parts/epub-part-
           ls -l parts
           md5sum parts/* > md5-parts.txt
           {
