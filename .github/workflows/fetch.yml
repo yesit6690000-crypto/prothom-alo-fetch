@@ -4,13 +4,22 @@
 # 30 s timeouts, degraded windows). This workflow runs the SAME fetch the VM
 # builder does (fetch_epaper.py — a copy of build_epaper_api.py with the
 # account token read from the PA_UEMAIL repo secret instead of hardcoded)
-# on a GitHub-hosted runner and uploads the work dir as an artifact.
-# The VM then downloads the artifact and builds the EPUB from it.
+# on a GitHub-hosted runner and publishes the EPUB as a release asset.
+# The VM then downloads the release asset (no Actions artifact is used:
+# the free artifact-storage allowance is 500 MB and a work/ upload is
+# ~150 MB per run). Failure logs go to a tiny 1-day artifact instead.
 #
 # Triggers: workflow_dispatch ONLY for now (measurement runs).
 # The daily schedule (cron '5 0 * * *' = 06:05 Dhaka) is added only after
 # the user approves the runner as the production fetch path.
 name: Prothom Alo e-paper fetch
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fetch-ed${{ inputs.edition }}-${{ inputs.date }}
+  cancel-in-progress: false
 
 on:
   workflow_dispatch:
@@ -27,31 +36,69 @@ on:
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     env:
       PA_UEMAIL: ${{ secrets.PA_UEMAIL }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+          cache: pip
       - name: Install the builder's only non-stdlib dependency
-        run: pip install pillow
+        run: pip install 'pillow==13.0.0'
       - name: Fetch edition (timed)
+        timeout-minutes: 10
         run: |
           set -o pipefail
           mkdir -p work
           SAFE_DATE="$(echo "${{ inputs.date }}" | tr '/' '-')"
-          echo "ARTIFACT_NAME=epaper-ed${{ inputs.edition }}-$SAFE_DATE" >> "$GITHUB_ENV"
+          echo "EPUB_NAME=pa-ed${{ inputs.edition }}-$SAFE_DATE.epub" >> "$GITHUB_ENV"
+          echo "TAG_NAME=fetch-ed${{ inputs.edition }}-$SAFE_DATE-r${{ github.run_number }}" >> "$GITHUB_ENV"
           echo "RUNNER_START_UTC $(date -u +%FT%TZ)"
           python3 fetch_epaper.py "${{ inputs.date }}" --edition "${{ inputs.edition }}" --out work/raw.epub --work work 2>&1 | tee work/fetch.log
-          echo "BUILDER_EXIT ${PIPESTATUS[0]}"
+          BUILDER_EXIT=${PIPESTATUS[0]}
+          echo "BUILDER_EXIT $BUILDER_EXIT"
           echo "RUNNER_END_UTC $(date -u +%FT%TZ)"
-      - name: Upload work dir (always, even on fetch failure)
-        if: always()
-        uses: actions/upload-artifact@v4
+          test "$BUILDER_EXIT" -eq 0
+      - name: Verify EPUB + report gate
+        run: |
+          set -e
+          ls -l work/raw.epub work/report.json work/fetch.log
+          python3 -c "import zipfile; z=zipfile.ZipFile('work/raw.epub'); assert z.testzip() is None; print('ZIP_OK', len(z.namelist()))"
+          md5sum work/raw.epub | tee work/md5-epub.txt
+          cp work/raw.epub "$EPUB_NAME"
+          python3 - <<'EOF'
+          import json
+          r = json.load(open('work/report.json'))
+          bad = {k: v for k, v in r['audit'].items() if v.get('missing_articles') or v.get('missing_pictures')}
+          assert not bad and not r['failed_stories'] and not r['failed_scans'], f"REPORT_GATE_FAILED {bad} {r['failed_stories']} {r['failed_scans']}"
+          print(f"REPORT_GATE_OK pages={r['pages']} articles={r['articles']} photos={r['photos']} scans={r['scans']}")
+          EOF
+      - name: Publish EPUB as release asset (NOT artifact)
+        uses: softprops/action-gh-release@v3.0.4
         with:
-          name: ${{ env.ARTIFACT_NAME }}
-          path: work/
-          if-no-files-found: error
-          retention-days: 2
+          tag_name: ${{ env.TAG_NAME }}
+          name: Prothom Alo fetch ed${{ inputs.edition }} ${{ inputs.date }} (run ${{ github.run_number }})
+          body: |
+            EPUB-only return: final EPUB + report.json + fetch.log.
+            No Actions artifact is uploaded (500 MB free storage quota).
+            WARNING: public repo — this asset is world-visible by design.
+          files: |
+            ${{ env.EPUB_NAME }}
+            work/report.json
+            work/fetch.log
+            work/md5-epub.txt
+          fail_on_unmatched_files: true
+          generate_release_notes: false
+      - name: Upload logs on failure (tiny, 1 day)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs-fetch-r${{ github.run_number }}
+          path: |
+            work/fetch.log
+            work/report.json
+          if-no-files-found: warn
+          retention-days: 1
+          compression-level: 0
