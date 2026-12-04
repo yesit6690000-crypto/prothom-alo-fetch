@@ -1,0 +1,119 @@
+# Matrix test — all 4 editions in ONE dispatch, EPUB split return.
+#
+# Purpose (team-19, reader-free hunt): test the matrix/parallel-edition
+# runner shape against 4 separate workflow_dispatch calls. One dispatch
+# fans out to 4 parallel jobs (Dhaka 1, Sylhet 2, Chattogram 3,
+# Rajshahi 22), each builds its edition on the runner with fetch_epaper.py
+# and returns ONLY the final EPUB as 4 split artifacts (~12 MB parts)
+# plus one epub-only artifact — the return shape team-02 measured at 39 s
+# for a single edition. No release step (artifacts only, faster).
+# Trigger: workflow_dispatch ONLY. No schedule cron. No secrets in logs.
+# Retention 1 day; public repo, test data world-visible by design.
+name: Matrix test - all editions split return
+
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Edition date DD/MM/YYYY (Dhaka)'
+        required: true
+        default: '04/12/2026'
+      tag_suffix:
+        description: 'Tag suffix (change per re-run so artifact names stay unique)'
+        required: true
+        default: 't19m'
+
+permissions:
+  contents: read
+
+jobs:
+  build-edition:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: ['1', '2', '3', '22']
+    env:
+      PA_UEMAIL: ${{ secrets.PA_UEMAIL }}
+      ED: ${{ matrix.edition }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the builder dependency
+        run: pip install pillow
+      - name: Build edition on runner (timed)
+        run: |
+          set -o pipefail
+          mkdir -p work
+          echo "JOB_EDITION $ED"
+          echo "BUILD_START_UTC $(date -u +%FT%TZ)"
+          START=$(date +%s)
+          python3 fetch_epaper.py "${{ inputs.date }}" --edition "$ED" --out work/raw.epub --work work 2>&1 | tee work/fetch.log
+          echo "BUILDER_EXIT ${PIPESTATUS[0]}"
+          END=$(date +%s)
+          echo "BUILD_WALL_S $((END-START))"
+          echo "BUILD_END_UTC $(date -u +%FT%TZ)"
+      - name: Verify EPUB and split into parts
+        run: |
+          set -e
+          ls -l work/raw.epub
+          EPUB_BYTES=$(stat -c%s work/raw.epub)
+          EPUB_MD5=$(md5sum work/raw.epub | cut -d' ' -f1)
+          echo "EPUB_BYTES $EPUB_BYTES"
+          echo "EPUB_MD5 $EPUB_MD5"
+          python3 -c "import zipfile; z=zipfile.ZipFile('work/raw.epub'); print('ZIP_TEST', z.testzip()); print('ZIP_NAMES', len(z.namelist()))"
+          cp work/raw.epub "ed${ED}.epub"
+          mkdir -p parts
+          split -b 12m -d work/raw.epub parts/epub-part-
+          ls -l parts
+          {
+            echo "date=${{ inputs.date }} edition=$ED tag_suffix=${{ inputs.tag_suffix }} run=${{ github.run_number }}"
+            echo "epub_bytes=$EPUB_BYTES"
+            echo "epub_md5=$EPUB_MD5"
+            echo "parts=$(ls parts | tr '\n' ' ')"
+          } | tee "summary-ed${ED}.txt"
+      - name: Upload EPUB-only artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: epub-ed${{ matrix.edition }}-${{ inputs.tag_suffix }}
+          path: ed${{ matrix.edition }}.epub
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload summary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: summary-ed${{ matrix.edition }}-${{ inputs.tag_suffix }}
+          path: summary-ed${{ matrix.edition }}.txt
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload split part 00
+        uses: actions/upload-artifact@v4
+        with:
+          name: epub-ed${{ matrix.edition }}-p00-${{ inputs.tag_suffix }}
+          path: parts/epub-part-00
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload split part 01
+        uses: actions/upload-artifact@v4
+        with:
+          name: epub-ed${{ matrix.edition }}-p01-${{ inputs.tag_suffix }}
+          path: parts/epub-part-01
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload split part 02
+        uses: actions/upload-artifact@v4
+        with:
+          name: epub-ed${{ matrix.edition }}-p02-${{ inputs.tag_suffix }}
+          path: parts/epub-part-02
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload split part 03
+        uses: actions/upload-artifact@v4
+        with:
+          name: epub-ed${{ matrix.edition }}-p03-${{ inputs.tag_suffix }}
+          path: parts/epub-part-03
+          if-no-files-found: error
+          retention-days: 1
