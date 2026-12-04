@@ -4,15 +4,22 @@
 # runner shape against 4 separate workflow_dispatch calls. One dispatch
 # fans out to 4 parallel jobs (Dhaka 1, Sylhet 2, Chattogram 3,
 # Rajshahi 22), each builds its edition on the runner with fetch_epaper.py
-# and returns ONLY the final EPUB as 4 split artifacts plus one
-# epub-only artifact — the return shape team-02 measured at 39 s for a
-# single edition. No release step (artifacts only, faster).
+# and returns the EPUB + its 4 split parts as RELEASE assets (not
+# artifacts: one matrix run uploaded 418.4 MB of artifacts — exactly 2x
+# the EPUB bytes — against a 500 MB free allowance). Split parts stay
+# in the release so the parallel-download test still works; they cost
+# $0 there. The 39 s figure was the download leg, not the run wall
+# (runs page: 2 m 27 s / 2 m 30 s per dispatch).
 # Split fix (team-19, 4 Dec): `split -n 4` (exactly 4 chunks whatever the
 # size) — `split -b 12m` silently drops the tail on editions >48 MB
 # (4 Dec Dhaka raw.epub ~55 MB = 5 parts; part 04 was never uploaded).
 # Trigger: workflow_dispatch ONLY. No schedule cron. No secrets in logs.
-# Retention 1 day; public repo, test data world-visible by design.
+# No artifacts except tiny failure logs; public repo, test data world-visible by design.
 name: Matrix test - all editions split return
+
+concurrency:
+  group: matrix-ed${{ matrix.edition }}-${{ inputs.date }}
+  cancel-in-progress: false
 
 on:
   workflow_dispatch:
@@ -27,12 +34,12 @@ on:
         default: 't19m'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-edition:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -41,13 +48,15 @@ jobs:
       PA_UEMAIL: ${{ secrets.PA_UEMAIL }}
       ED: ${{ matrix.edition }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+          cache: pip
       - name: Install the builder dependency
-        run: pip install pillow
+        run: pip install 'pillow==13.0.0'
       - name: Build edition on runner (timed)
+        timeout-minutes: 10
         run: |
           set -o pipefail
           mkdir -p work
@@ -55,10 +64,12 @@ jobs:
           echo "BUILD_START_UTC $(date -u +%FT%TZ)"
           START=$(date +%s)
           python3 fetch_epaper.py "${{ inputs.date }}" --edition "$ED" --out work/raw.epub --work work 2>&1 | tee work/fetch.log
-          echo "BUILDER_EXIT ${PIPESTATUS[0]}"
+          BUILDER_EXIT=${PIPESTATUS[0]}
+          echo "BUILDER_EXIT $BUILDER_EXIT"
           END=$(date +%s)
           echo "BUILD_WALL_S $((END-START))"
           echo "BUILD_END_UTC $(date -u +%FT%TZ)"
+          test "$BUILDER_EXIT" -eq 0
       - name: Verify EPUB and split into parts
         run: |
           set -e
@@ -78,45 +89,32 @@ jobs:
             echo "epub_md5=$EPUB_MD5"
             echo "parts=$(ls parts | tr '\n' ' ')"
           } | tee "summary-ed${ED}.txt"
-      - name: Upload EPUB-only artifact
-        uses: actions/upload-artifact@v4
+      - name: Publish EPUB + parts as release assets (NOT artifacts)
+        uses: softprops/action-gh-release@v3.0.4
         with:
-          name: epub-ed${{ matrix.edition }}-${{ inputs.tag_suffix }}
-          path: ed${{ matrix.edition }}.epub
-          if-no-files-found: error
-          retention-days: 1
-      - name: Upload summary artifact
-        uses: actions/upload-artifact@v4
+          tag_name: matrix-ed${{ matrix.edition }}-${{ inputs.tag_suffix }}-r${{ github.run_number }}
+          name: Matrix ed${{ matrix.edition }} ${{ inputs.date }} ${{ inputs.tag_suffix }} (run ${{ github.run_number }})
+          body: |
+            EPUB-only + split-part return for edition ${{ matrix.edition }}.
+            Release assets do not count against the 500 MB Actions artifact quota.
+            WARNING: public repo — these assets are world-visible by design.
+          files: |
+            ed${{ matrix.edition }}.epub
+            summary-ed${{ matrix.edition }}.txt
+            parts/epub-part-00
+            parts/epub-part-01
+            parts/epub-part-02
+            parts/epub-part-03
+          fail_on_unmatched_files: true
+          generate_release_notes: false
+      - name: Upload logs on failure (tiny, 1 day)
+        if: failure()
+        uses: actions/upload-artifact@v6
         with:
-          name: summary-ed${{ matrix.edition }}-${{ inputs.tag_suffix }}
-          path: summary-ed${{ matrix.edition }}.txt
-          if-no-files-found: error
+          name: logs-matrix-ed${{ matrix.edition }}-r${{ github.run_number }}
+          path: |
+            work/fetch.log
+            work/report.json
+          if-no-files-found: warn
           retention-days: 1
-      - name: Upload split part 00
-        uses: actions/upload-artifact@v4
-        with:
-          name: epub-ed${{ matrix.edition }}-p00-${{ inputs.tag_suffix }}
-          path: parts/epub-part-00
-          if-no-files-found: error
-          retention-days: 1
-      - name: Upload split part 01
-        uses: actions/upload-artifact@v4
-        with:
-          name: epub-ed${{ matrix.edition }}-p01-${{ inputs.tag_suffix }}
-          path: parts/epub-part-01
-          if-no-files-found: error
-          retention-days: 1
-      - name: Upload split part 02
-        uses: actions/upload-artifact@v4
-        with:
-          name: epub-ed${{ matrix.edition }}-p02-${{ inputs.tag_suffix }}
-          path: parts/epub-part-02
-          if-no-files-found: error
-          retention-days: 1
-      - name: Upload split part 03
-        uses: actions/upload-artifact@v4
-        with:
-          name: epub-ed${{ matrix.edition }}-p03-${{ inputs.tag_suffix }}
-          path: parts/epub-part-03
-          if-no-files-found: error
-          retention-days: 1
+          compression-level: 0
