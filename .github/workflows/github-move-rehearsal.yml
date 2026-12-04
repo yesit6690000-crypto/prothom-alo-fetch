@@ -18,6 +18,14 @@ on:
         description: 'Edition date DD/MM/YYYY (Dhaka)'
         required: true
         default: '04/12/2026'
+  # NOTE (measured 4 Dec 2026): workflow_dispatch via API returns 404 for a
+  # workflow that exists only on a non-default branch — GitHub registers
+  # workflows from the default branch only. So this rehearsal is triggered
+  # by a push to this branch touching TRIGGER (push triggers DO run on
+  # feature branches). workflow_dispatch is kept for use after a merge.
+  push:
+    branches: [github-move-rehearsal]
+    paths: [TRIGGER]
 
 permissions:
   contents: read
@@ -33,10 +41,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Resolve edition date (dispatch input, else 04/12/2026)
+        run: |
+          D="${{ inputs.date }}"; [ -z "$D" ] && D="04/12/2026"
+          echo "EDITION_DATE=$D" >> "$GITHUB_ENV"
+          echo "SAFE_DATE=$(echo "$D" | tr '/' '-')" >> "$GITHUB_ENV"
+          echo "date=$D"
       - name: Probe all editions, 2 rounds (timed)
         run: |
           echo "PROBE_START_UTC $(date -u +%FT%TZ)"
-          python3 build/probe_run.py "${{ inputs.date }}" probe_out
+          python3 build/probe_run.py "$EDITION_DATE" probe_out
           echo "PROBE_END_UTC $(date -u +%FT%TZ)"
       - id: gate
         name: Stability gate
@@ -46,7 +60,7 @@ jobs:
       - name: Upload probe summary
         uses: actions/upload-artifact@v4
         with:
-          name: probe-${{ inputs.date }}
+          name: probe-${{ env.SAFE_DATE }}
           path: probe_out/
           retention-days: 1
 
@@ -66,16 +80,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Resolve edition date (dispatch input, else 04/12/2026)
+        run: |
+          D="${{ inputs.date }}"; [ -z "$D" ] && D="04/12/2026"
+          echo "EDITION_DATE=$D" >> "$GITHUB_ENV"
+          echo "SAFE_DATE=$(echo "$D" | tr '/' '-')" >> "$GITHUB_ENV"
+          echo "date=$D"
       - name: Install the builder's only non-stdlib dependency
         run: pip install pillow
       - name: Fetch edition (timed)
         run: |
           set -o pipefail
           mkdir -p work
-          SAFE_DATE="$(echo "${{ inputs.date }}" | tr '/' '-')"
           echo "ARTIFACT_NAME=epaper-ed${{ matrix.edition }}-$SAFE_DATE" >> "$GITHUB_ENV"
           echo "FETCH_START_UTC $(date -u +%FT%TZ)"
-          python3 fetch_epaper.py "${{ inputs.date }}" --edition "${{ matrix.edition }}" --out work/raw.epub --work work 2>&1 | tee work/fetch.log
+          python3 fetch_epaper.py "$EDITION_DATE" --edition "${{ matrix.edition }}" --out work/raw.epub --work work 2>&1 | tee work/fetch.log
           echo "BUILDER_EXIT ${PIPESTATUS[0]}"
           echo "FETCH_END_UTC $(date -u +%FT%TZ)"
       - name: Upload work dir (always, even on fetch failure)
@@ -103,8 +122,10 @@ jobs:
           which jpegoptim && jpegoptim --version || echo "JPEGOPTIM_MISSING"
       - name: Prepare merge work dir (finish_chain guard needs $HOME/workspace)
         run: |
-          SAFE_DATE="$(echo "${{ inputs.date }}" | tr '/' '-')"
-          echo "ARTIFACT_NAME=epaper-ed1-$SAFE_DATE" >> "$GITHUB_ENV"
+          D="${{ inputs.date }}"; [ -z "$D" ] && D="04/12/2026"
+          echo "EDITION_DATE=$D" >> "$GITHUB_ENV"
+          echo "SAFE_DATE=$(echo "$D" | tr '/' '-')" >> "$GITHUB_ENV"
+          echo "ARTIFACT_NAME=epaper-ed1-$(echo "$D" | tr '/' '-')" >> "$GITHUB_ENV"
           mkdir -p "$HOME/workspace/merge-work"
           echo "MERGE_START_UTC $(date -u +%FT%TZ)"
       - name: Download Dhaka raw artifact
@@ -187,7 +208,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: final-dhaka-${{ inputs.date }}
+          name: final-dhaka-${{ env.SAFE_DATE }}
           path: final-dhaka.epub
           if-no-files-found: error
           retention-days: 1
