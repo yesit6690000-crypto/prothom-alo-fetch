@@ -1,0 +1,29 @@
+# Artifact safety net: delete any Actions artifact older than 1 day.
+# Lane-84 made runs upload zero artifacts; this enforces the 1-day rule
+# and self-heals if any workflow ever uploads again. gh CLI only, no actions.
+name: Cleanup old artifacts
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 20 * * 6'  # Sunday 02:00 Dhaka
+permissions:
+  actions: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Delete artifacts older than 1 day
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          CUTOFF=$(date -u -d '1 day ago' +%Y-%m-%dT%H:%M:%SZ)
+          gh api "repos/$REPO/actions/artifacts?per_page=100" --paginate \
+            --jq --arg cutoff "$CUTOFF" '.artifacts[] | select(.created_at < $cutoff) | .id' \
+            | while read -r ID; do
+              echo "deleting artifact $ID"
+              gh api -X DELETE "repos/$REPO/actions/artifacts/$ID"
+            done
+          echo "ARTIFACTS_AFTER $(gh api "repos/$REPO/actions/artifacts?per_page=1" --jq '.total_count')"
