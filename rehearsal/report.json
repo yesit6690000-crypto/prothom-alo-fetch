@@ -1,0 +1,183 @@
+{
+ "date": "04/12/2026",
+ "title": "প্রথম আলো - ৪ ডিসেম্বর ২০২৬",
+ "masthead": "বর্ষ ২৯, সংখ্যা ৩১",
+ "edition": 1,
+ "edition_name": "",
+ "pages": 22,
+ "articles": 110,
+ "photos": 166,
+ "extras": 72,
+ "scans": 22,
+ "dupes": 4,
+ "dupes_dropped": [
+  {
+   "page": "4",
+   "orgid": "41254ae0bbc",
+   "headline": "গোপালগঞ্জে মোবাইল ব্যাংকিং সেবা আবার সচল চেয়ে রিট",
+   "body_len": 832,
+   "kept_page": "4"
+  },
+  {
+   "page": "4",
+   "orgid": "4122219e6c2",
+   "headline": "মাসের শেষ দিকে প্রতিবেদন দিতে চায় বিশেষ কমিটি",
+   "body_len": 1776,
+   "kept_page": "4"
+  },
+  {
+   "page": "4",
+   "orgid": "412d7321932",
+   "headline": "পুলিশ সদস্যসহ ৪ জেলায় নিহত ৫",
+   "body_len": 1501,
+   "kept_page": "4"
+  },
+  {
+   "page": "4",
+   "orgid": "412985c90aa",
+   "headline": "তাহমিনা সুলতানা",
+   "body_len": 366,
+   "kept_page": "4"
+  }
+ ],
+ "continuations": 9,
+ "no_body": 2,
+ "no_body_ids": [
+  [
+   "11",
+   "4123bf67030",
+   ""
+  ],
+  [
+   "17",
+   "412b5336b7f",
+   ""
+  ]
+ ],
+ "skipped": [
+  {
+   "page": "6",
+   "orgid": "4123e3c272c",
+   "reason": "body<20",
+   "headline": "বেদেজীবন"
+  },
+  {
+   "page": "10",
+   "orgid": "412f146720e",
+   "reason": "reg-no",
+   "headline": "প্রথম আলো"
+  },
+  {
+   "page": "11",
+   "orgid": "4123bf67030",
+   "reason": "body<20",
+   "headline": "অভিধানের শব্দ বর্ণানুক্রমিক সাজানো"
+  },
+  {
+   "page": "17",
+   "orgid": "412b5336b7f",
+   "reason": "body<20",
+   "headline": ""
+  }
+ ],
+ "failed_stories": [],
+ "failed_scans": [],
+ "failed_images": [],
+ "prefetch_failed": {
+  "A": 0,
+  "B": 0,
+  "C": 0,
+  "D": 0
+ },
+ "out": "work/raw.epub",
+ "audit": {
+  "515147": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515150": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515151": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515152": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515142": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515136": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515130": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515155": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515154": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515134": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515135": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515139": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515144": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515148": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515121": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515143": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515146": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515122": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515145": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515149": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515126": {
+   "missing_articles": [],
+   "missing_pictures": []
+  },
+  "515128": {
+   "missing_articles": [],
+   "missing_pictures": []
+  }
+ }
+}
