@@ -1,0 +1,193 @@
+# GitHub-move REHEARSAL (branch-only, never main) — probe + fetch + merge-test.
+#
+# Purpose: measure, end to end, whether moving fetch + build to GitHub Actions
+# actually saves time vs the VM, before any live switch is proposed.
+# The print pass (vision reading) CANNOT move — it stays on the VM. This
+# workflow only moves the pure-HTTP / pure-Python legs:
+#   probe (GetAllpages x4, 2 rounds) -> fetch (raw build per edition)
+#   -> merge-test (merge + finish + verify on the runner, 4 Dec notes fixture)
+# No secrets are needed for content calls (verified: no login/token required);
+# only PA_UEMAIL (repo secret, already used by fetch.yml) is passed through.
+# All artifacts use retention-days: 1 and the VM deletes them after download.
+name: GitHub-move rehearsal
+
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Edition date DD/MM/YYYY (Dhaka)'
+        required: true
+        default: '04/12/2026'
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      stable: ${{ steps.gate.outputs.stable }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Probe all editions, 2 rounds (timed)
+        run: |
+          echo "PROBE_START_UTC $(date -u +%FT%TZ)"
+          python3 build/probe_run.py "${{ inputs.date }}" probe_out
+          echo "PROBE_END_UTC $(date -u +%FT%TZ)"
+      - id: gate
+        name: Stability gate
+        run: |
+          echo "stable=$(cat probe_out/stable.txt)" >> "$GITHUB_OUTPUT"
+          cat probe_out/summary.json
+      - name: Upload probe summary
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-${{ inputs.date }}
+          path: probe_out/
+          retention-days: 1
+
+  fetch:
+    needs: probe
+    if: needs.probe.outputs.stable == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        edition: [1, 3, 2, 22]
+      fail-fast: false
+    env:
+      PA_UEMAIL: ${{ secrets.PA_UEMAIL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the builder's only non-stdlib dependency
+        run: pip install pillow
+      - name: Fetch edition (timed)
+        run: |
+          set -o pipefail
+          mkdir -p work
+          SAFE_DATE="$(echo "${{ inputs.date }}" | tr '/' '-')"
+          echo "ARTIFACT_NAME=epaper-ed${{ matrix.edition }}-$SAFE_DATE" >> "$GITHUB_ENV"
+          echo "FETCH_START_UTC $(date -u +%FT%TZ)"
+          python3 fetch_epaper.py "${{ inputs.date }}" --edition "${{ matrix.edition }}" --out work/raw.epub --work work 2>&1 | tee work/fetch.log
+          echo "BUILDER_EXIT ${PIPESTATUS[0]}"
+          echo "FETCH_END_UTC $(date -u +%FT%TZ)"
+      - name: Upload work dir (always, even on fetch failure)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: work/
+          if-no-files-found: error
+          retention-days: 1
+
+  merge-test:
+    needs: fetch
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install deps (pillow + jpegoptim)
+        run: |
+          pip install pillow
+          sudo apt-get update -qq && sudo apt-get install -y -qq jpegoptim
+          which jpegoptim && jpegoptim --version || echo "JPEGOPTIM_MISSING"
+      - name: Prepare merge work dir (finish_chain guard needs $HOME/workspace)
+        run: |
+          SAFE_DATE="$(echo "${{ inputs.date }}" | tr '/' '-')"
+          echo "ARTIFACT_NAME=epaper-ed1-$SAFE_DATE" >> "$GITHUB_ENV"
+          mkdir -p "$HOME/workspace/merge-work"
+          echo "MERGE_START_UTC $(date -u +%FT%TZ)"
+      - name: Download Dhaka raw artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: dl
+      - name: Assemble work dir (fresh artifact + 4 Dec fixtures + notes)
+        run: |
+          W="$HOME/workspace/merge-work"
+          cp dl/raw.epub dl/report.json "$W/"
+          echo "FRESH artifact raw.epub:"; ls -la "$W/raw.epub"; md5sum "$W/raw.epub"
+          python3 -c "import json; r=json.load(open('$W/report.json')); print(f\"FRESH report pages={r['pages']} articles={r['articles']} photos={r['photos']}\")"
+          # Fixture override (documented): the fresh 4 Dec fetch drifted to 21
+          # pages during the day (PageId 515130 withdrawn, position 7) while
+          # the saved notes are position-matched to the 22-page raw. Merging
+          # saved notes into the drifted raw would silently misplace pages
+          # 7-22. So the merge runs on the EXACT live inputs (saved raw.epub
+          # + report.json, md5-checked below); the fresh artifact is measured
+          # separately for fetch + download timing.
+          cat rehearsal/raw.part* > "$W/raw.epub"
+          cp rehearsal/report.json "$W/report.json"
+          echo "FIXTURE raw.epub (must be a8aa80802783a08d90ac0e4b7ec4cd28):"; md5sum "$W/raw.epub"
+          test "$(md5sum "$W/raw.epub" | cut -d' ' -f1)" = "a8aa80802783a08d90ac0e4b7ec4cd28"
+          tar -xzf rehearsal/notes.tar.gz -C "$W/"
+          ls -la "$W/" "$W/notes/" | head -40
+          du -sh "$W"
+      - name: Merge chain (timed per step)
+        env:
+          CHECK_SCOPE_PY: ${{ github.workspace }}/build/check_scope.py
+          FINISH_FAST_PY: ${{ github.workspace }}/build/finish_fast.py
+          RESTYLE_PY: ${{ github.workspace }}/build/restyle_epub.py
+          ADD_NOTICE_PY: ${{ github.workspace }}/build/add_notice_251.py
+          JPEGOPTIM_PY: ${{ github.workspace }}/build/jpegoptim_epub.py
+          JPEGOPTIM_BIN: /usr/bin/jpegoptim
+          VERIFY_PY: ${{ github.workspace }}/build/verify_fast.py
+        run: |
+          W="$HOME/workspace/merge-work"
+          t() { date +%s; }
+          echo "MERGE_STEP decisions-only start $(date -u +%FT%TZ)"; s=$(t)
+          python3 build/merge_notes.py --work "$W" --notes "$W/notes" --pages 22 --decisions-only
+          echo "MERGE decisions-only rc=$? secs=$(( $(t) - s ))"
+          echo "MERGE_STEP auto_review start $(date -u +%FT%TZ)"; s=$(t)
+          python3 build/auto_review.py --work "$W" --notes "$W/notes"
+          echo "MERGE auto_review rc=$? secs=$(( $(t) - s ))"
+          echo "MERGE_STEP merge-review start $(date -u +%FT%TZ)"; s=$(t)
+          python3 build/merge_notes.py --work "$W" --notes "$W/notes" --pages 22 --review "$W/review_auto.json"
+          echo "MERGE merge-review rc=$? secs=$(( $(t) - s ))"
+          echo "MERGE_STEP finish_chain start $(date -u +%FT%TZ)"; s=$(t)
+          bash build/finish_chain.sh "$W" "$W/raw_patched.epub" "$W/final.epub"
+          echo "MERGE finish_chain rc=$? secs=$(( $(t) - s ))"
+          echo "MERGE_END_UTC $(date -u +%FT%TZ)"
+          ls -la "$W"/*.epub
+          md5sum "$W/final.epub"
+      - name: Independent gates on the runner-built EPUB
+        run: |
+          W="$HOME/workspace/merge-work"
+          echo "GATE verify_epub --expect-notice start $(date -u +%FT%TZ)"
+          python3 build/verify_epub.py "$W/final.epub" --report "$W/report.json" --expect-notice --scans 22
+          echo "GATE verify_epub rc=$?"
+          python3 - "$W" <<'PYEOF'
+          import json, sys, zipfile, re
+          w = sys.argv[1]
+          rep = json.load(open(f"{w}/report.json"))
+          print(f"REPORT articles={rep['articles']} photos={rep['photos']} pages={rep['pages']} audit_empty={all(not v['missing_articles'] and not v['missing_pictures'] for v in rep['audit'].values())} failed_stories={rep['failed_stories']} failed_images={rep['failed_images']} failed_scans={rep['failed_scans']}")
+          z = zipfile.ZipFile(f"{w}/final.epub")
+          names = z.namelist()
+          text = ""
+          for n in names:
+              if n.endswith(".xhtml"):
+                  text += z.read(n).decode("utf-8", "ignore")
+          marks = text.count("[অস্পষ্ট]")
+          print(f"FINAL entries={len(names)} xhtml={sum(1 for n in names if n.endswith('.xhtml'))} images={sum(1 for n in names if '/images/' in n)} unclear_markers={marks}")
+          for t in ["৫:০৭", "১১:৫৪", "৩:৩৫", "৫:১৪", "৬:৩৩"]:
+              print(f"PRAYER {t}: {'FOUND' if t in text else 'MISSING'}")
+          print("NOTICE present:", "EPUB/notice.xhtml" in names)
+          PYEOF
+      - name: Upload runner-built final EPUB
+        run: cp "$HOME/workspace/merge-work/final.epub" ./final-dhaka.epub && ls -la final-dhaka.epub && md5sum final-dhaka.epub
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: final-dhaka-${{ inputs.date }}
+          path: final-dhaka.epub
+          if-no-files-found: error
+          retention-days: 1
